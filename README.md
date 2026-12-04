@@ -142,8 +142,11 @@ This work relies on the following technologies, libraries or resources:
 
  - [.NET Framework](https://dotnet.microsoft.com/en-us/download/dotnet-framework)
  - [Be.HexEditor](https://github.com/Pkcs11Admin/Be.HexEditor)
- - [TabControl](https://github.com/oozcitak/TabControl)
+ - [TabControl](https://github.com/oozcitak/TabControl) and [PagedControl](https://www.nuget.org/packages/PagedControl) — Windows Forms tab and page controls.
+ - [Jot](https://www.nuget.org/packages/Jot) — persistence of application and user-interface state.
+ - [Newtonsoft.Json](https://www.nuget.org/packages/Newtonsoft.Json) — JSON serialization dependency.
  - [Visual Studio 2017 Image Library](https://www.microsoft.com/en-us/download/details.aspx?id=35825)
+ - [Select file or folder from the same dialog (CodeProject)](https://www.codeproject.com/Articles/44914/Select-file-or-folder-from-the-same-dialog) — original source referenced by the `OpenFileOrFolderDialog` implementation.
 
 ## ⚠️ Disclaimer
 
