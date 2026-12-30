@@ -1,0 +1,190 @@
+# Build and test the Windows application and prepare its Inno Setup distribution.
+# Releases are never published automatically; draft mode requires manual publication.
+name: Publish Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      # build-only generates both packages without creating a tag or release.
+      # draft creates a draft release for manual review and publication.
+      mode:
+        description: Publication mode
+        type: choice
+        required: true
+        default: build-only
+        options:
+          - build-only
+          - draft
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025-vs2026
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          submodules: recursive
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce # v2.0.0
+
+      - name: Restore and build solution
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $solution = 'Source/Easy Link File Viewer.sln'
+
+          # Follow the existing AppVeyor restore and build procedure.
+          & dotnet nuget locals all --clear
+          if ($LASTEXITCODE -ne 0) {
+              throw "NuGet cache cleanup failed: $LASTEXITCODE"
+          }
+
+          & nuget.exe restore $solution
+          if ($LASTEXITCODE -ne 0) {
+              throw "NuGet restore failed: $LASTEXITCODE"
+          }
+
+          # Preserve project settings and execute the existing MSBuild targets.
+          & msbuild.exe $solution /p:Configuration=Release /maxcpucount
+          if ($LASTEXITCODE -ne 0) {
+              throw "MSBuild failed: $LASTEXITCODE"
+          }
+
+      - name: Run .NET Framework unit tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $solution = 'Source/Easy Link File Viewer.sln'
+          $results = Join-Path $env:RUNNER_TEMP 'test-results'
+
+          # Run the existing unfiltered MSTest suite without rebuilding.
+          # Preserve offline shortcut fixtures; never execute inspected targets or register shell integration.
+          & dotnet test $solution -c Release --no-build --results-directory $results --logger 'trx;LogFileName=results.trx'
+          if ($LASTEXITCODE -ne 0) {
+              throw "Unit tests failed: $LASTEXITCODE"
+          }
+
+          [xml]$report = Get-Content -LiteralPath (Join-Path $results 'results.trx') -Raw
+          $counters = $report.SelectSingleNode("//*[local-name()='ResultSummary']/*[local-name()='Counters']")
+          if ($null -eq $counters) {
+              throw 'Missing test result counters.'
+          }
+          if ([int]$counters.GetAttribute('executed') -le 0 -or [int]$counters.GetAttribute('failed') -ne 0) {
+              throw 'No tests executed or test failures detected.'
+          }
+          Write-Host "Tests: $($counters.GetAttribute('passed')) passed, $($counters.GetAttribute('total')) total, $($counters.GetAttribute('notExecuted')) not executed."
+
+      - name: Stage combined GUI and CLI distribution
+        shell: python
+        run: |
+          import os
+          import shutil
+          import zipfile
+          from pathlib import Path
+
+          workspace = Path(os.environ['GITHUB_WORKSPACE'])
+          target = Path(os.environ['RUNNER_TEMP']) / 'application'
+          target.mkdir()
+
+          # Both applications share Shared.dll. Preserve every runtime dependency
+          # from the fresh outputs, without copying test binaries or silently
+          # overwriting different files with the same name.
+          for folder, executable in (
+              ('GUI', 'Easy Link File Viewer.exe'),
+              ('CLI', 'EasyLink.CLI.exe'),
+          ):
+              source = workspace / 'Source' / folder / 'bin/Release'
+              if not (source / executable).is_file():
+                  raise FileNotFoundError(f'Missing executable: {source / executable}')
+              for path in sorted(source.rglob('*')):
+                  relative = path.relative_to(source)
+                  destination = target / relative
+                  if path.is_dir():
+                      destination.mkdir(parents=True, exist_ok=True)
+                      continue
+                  destination.parent.mkdir(parents=True, exist_ok=True)
+                  if destination.exists():
+                      if not destination.is_file() or destination.read_bytes() != path.read_bytes():
+                          raise ValueError(f'Conflicting GUI and CLI output: {relative}')
+                  else:
+                      shutil.copy2(path, destination)
+
+          # These shell integration icons are not produced by MSBuild.
+          # Keep the original installer bytes, never an old application binary.
+          icons = (
+              'Easy Link File Viewer.OpenFile.ico',
+              'Easy Link File Viewer.Run.ico',
+              'Easy Link File Viewer.Title.ico',
+          )
+          with zipfile.ZipFile(workspace / '# Inno Setup Source-Code.zip') as archive:
+              for name in icons:
+                  data = archive.read(f'{{app}}/{name}')
+                  if len(data) < 6 or data[:4] != bytes((0, 0, 1, 0)):
+                      raise ValueError(f'Invalid icon resource: {name}')
+                  destination = target / name
+                  if destination.exists():
+                      if not destination.is_file() or destination.read_bytes() != data:
+                          raise ValueError(f'Conflicting icon resource: {name}')
+                  else:
+                      destination.write_bytes(data)
+
+          required = (
+              'Easy Link File Viewer.exe',
+              'Easy Link File Viewer.exe.config',
+              'EasyLink.CLI.exe',
+              'EasyLink.CLI.exe.config',
+              'Shared.dll',
+              'Shared.dll.config',
+              'Be.Windows.Forms.HexBox.dll',
+              'Jot.dll',
+              'Newtonsoft.Json.dll',
+              'PagedControl.dll',
+              'System.Buffers.dll',
+              'System.Collections.Immutable.dll',
+              'System.Memory.dll',
+              'System.Numerics.Vectors.dll',
+              'System.Runtime.CompilerServices.Unsafe.dll',
+              'TabControl.dll',
+          )
+          for name in (*required, *icons):
+              if not (target / name).is_file():
+                  raise FileNotFoundError(f'Required distribution file missing: {name}')
+          print('Staged GUI, CLI, shared dependencies and original shell icons.')
+
+      - name: Upload application binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: application
+          path: ${{ runner.temp }}/application/
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 1
+
+  release:
+    needs: build
+    permissions:
+      contents: write
+    uses: ElektroStudios/Reusable-Workflows/.github/workflows/inno-setup-release.yml@main
+    with:
+      installer-archive: '# Inno Setup Source-Code.zip'
+      changelog-path: 'Docs/CHANGELOG.md'
+      executable: 'Easy Link File Viewer.exe'
+
+      # Replace the legacy application payload, leaving the original ZIP unchanged.
+      replace-app-payload: true
+
+      # Exclude PDB symbols and assembly XML documentation from both packages.
+      # Preserve runtime dependencies and configuration files.
+      remove-dotnet-development-files: true
+
+      asset-prefix: 'Easy Link File Viewer'
+      installer-name-format: '{prefix} v{version} SETUP.exe'
+      archive-name-format: '{prefix} v{version} PORTABLE.zip'
+      artifact-name: application
+      mode: ${{ inputs.mode }}
