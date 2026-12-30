@@ -85,7 +85,6 @@ jobs:
         run: |
           import os
           import shutil
-          import zipfile
           from pathlib import Path
 
           workspace = Path(os.environ['GITHUB_WORKSPACE'])
@@ -115,24 +114,22 @@ jobs:
                   else:
                       shutil.copy2(path, destination)
 
-          # These shell integration icons are not produced by MSBuild.
-          # Keep the original installer bytes, never an old application binary.
+          # Stage the shell integration icons from the tracked Assets directory.
           icons = (
               'Easy Link File Viewer.OpenFile.ico',
               'Easy Link File Viewer.Run.ico',
               'Easy Link File Viewer.Title.ico',
           )
-          with zipfile.ZipFile(workspace / '# Inno Setup Source-Code.zip') as archive:
-              for name in icons:
-                  data = archive.read(f'{{app}}/{name}')
-                  if len(data) < 6 or data[:4] != bytes((0, 0, 1, 0)):
-                      raise ValueError(f'Invalid icon resource: {name}')
-                  destination = target / name
-                  if destination.exists():
-                      if not destination.is_file() or destination.read_bytes() != data:
-                          raise ValueError(f'Conflicting icon resource: {name}')
-                  else:
-                      destination.write_bytes(data)
+          for name in icons:
+              data = (workspace / 'Assets' / name).read_bytes()
+              if len(data) < 6 or data[:4] != bytes((0, 0, 1, 0)):
+                  raise ValueError(f'Invalid icon resource: {name}')
+              destination = target / name
+              if destination.exists():
+                  if not destination.is_file() or destination.read_bytes() != data:
+                      raise ValueError(f'Conflicting icon resource: {name}')
+              else:
+                  destination.write_bytes(data)
 
           required = (
               'Easy Link File Viewer.exe',
@@ -176,8 +173,8 @@ jobs:
       changelog-path: 'Docs/CHANGELOG.md'
       executable: 'Easy Link File Viewer.exe'
 
-      # Replace the legacy application payload, leaving the original ZIP unchanged.
-      replace-app-payload: true
+      # Require an empty application directory in the installer source archive.
+      replace-app-payload: false
 
       # Exclude PDB symbols and assembly XML documentation from both packages.
       # Preserve runtime dependencies and configuration files.
