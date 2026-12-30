@@ -181,7 +181,7 @@ jobs:
       remove-dotnet-development-files: true
 
       asset-prefix: 'Easy Link File Viewer'
-      installer-name-format: '{prefix} v{version} SETUP.exe'
-      archive-name-format: '{prefix} v{version} PORTABLE.zip'
+      installer-name-format: '{prefix} {version} SETUP.exe'
+      archive-name-format: '{prefix} {version} PORTABLE.zip'
       artifact-name: application
       mode: ${{ inputs.mode }}
